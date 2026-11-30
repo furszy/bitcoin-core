@@ -615,6 +615,9 @@ util::Expected<void, WalletError> CWallet::ChangeWalletPassphrase(const SecureSt
                 }
                 WalletLogPrintf("Wallet passphrase changed to an nDeriveIterations of %i", new_master_key.nDeriveIterations);
                 master_key = std::move(new_master_key);
+                // Need to completely rewrite the wallet file; if we don't, the database might keep
+                // the master key encrypted with the old passphrase in an old page.
+                GetDatabase().Rewrite();
                 return {};
             }
         }
