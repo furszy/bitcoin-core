@@ -76,6 +76,29 @@ class WalletEncryptionCompatibilityTest(BitcoinTestFramework):
         # Nor any leftover of a raw key record
         assert_equal(data.count(ser_string(b"walletdescriptorkey")), 0)
 
+    def test_encrypt_wallet_after_downgrade(self):
+        self.log.info("Test that encrypting after a downgrade round trip leaves no raw private key")
+        wallet_name = "encrypt_after_downgrade"
+        wallet_file = self.wallets_path / wallet_name / "wallet.dat"
+        self.old_node.createwallet(wallet_name)
+        self.old_node.unloadwallet(wallet_name)
+        # Upgrade: this version loads the wallet once
+        self.new_node.loadwallet(wallet_name)
+        self.new_node.unloadwallet(wallet_name)
+        # Downgrade: the previous release hands out addresses
+        self.old_node.loadwallet(wallet_name)
+        old_wallet = self.old_node.get_wallet_rpc(wallet_name)
+        for _ in range(20):
+            old_wallet.getnewaddress()
+        privkey = get_hd_private_key(old_wallet)
+        self.old_node.unloadwallet(wallet_name)
+        # Check that the previous release left a stale copy again
+        assert_greater_than(self.count_stale_copies(wallet_file, privkey), 0)
+
+        self.new_node.loadwallet(wallet_name)
+        self.new_node.get_wallet_rpc(wallet_name).encryptwallet("passphrase")
+        assert_equal(wallet_file.read_bytes().count(privkey), 0)
+
     def test_change_passphrase(self):
         self.log.info("Test that changing the passphrase of a wallet encrypted by a previous release leaves no copy of the old mkey record")
         wallet_name = "change_passphrase"
@@ -93,9 +116,32 @@ class WalletEncryptionCompatibilityTest(BitcoinTestFramework):
         self.new_node.get_wallet_rpc(wallet_name).walletpassphrasechange("passphrase", "new passphrase")
         assert_equal(wallet_file.read_bytes().count(old_mkey), 0)
 
+    def test_change_passphrase_after_downgrade(self):
+        self.log.info("Test that changing the passphrase after a downgrade round trip leaves no old mkey record")
+        wallet_name = "change_passphrase_after_downgrade"
+        wallet_file = self.wallets_path / wallet_name / "wallet.dat"
+        self.old_node.createwallet(wallet_name=wallet_name, passphrase="first")
+        self.old_node.unloadwallet(wallet_name)
+        first_mkey = read_master_key_record(wallet_file)
+        # Upgrade: this version loads the wallet once
+        self.new_node.loadwallet(wallet_name)
+        self.new_node.unloadwallet(wallet_name)
+        # Downgrade: the previous release changes the passphrase
+        self.old_node.loadwallet(wallet_name)
+        self.old_node.get_wallet_rpc(wallet_name).walletpassphrasechange("first", "second")
+        self.old_node.unloadwallet(wallet_name)
+        # Check that the previous release left a stale copy
+        assert_greater_than(self.count_stale_copies(wallet_file, first_mkey), 0)
+
+        self.new_node.loadwallet(wallet_name)
+        self.new_node.get_wallet_rpc(wallet_name).walletpassphrasechange("second", "third")
+        assert_equal(wallet_file.read_bytes().count(first_mkey), 0)
+
     def run_test(self):
         self.test_encrypt_wallet()
+        self.test_encrypt_wallet_after_downgrade()
         self.test_change_passphrase()
+        self.test_change_passphrase_after_downgrade()
 
 
 if __name__ == '__main__':
