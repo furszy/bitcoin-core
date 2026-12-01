@@ -14,6 +14,7 @@ except ImportError:
     pass
 
 from test_framework.address import base58_to_byte
+from test_framework.descriptors import descsum_create
 from test_framework.messages import hash256
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -21,7 +22,11 @@ from test_framework.util import (
     assert_equal,
     assert_greater_than,
 )
-from test_framework.wallet_util import WalletUnlock
+from test_framework.wallet_util import (
+    WalletUnlock,
+    bytes_to_wif,
+    generate_keypair,
+)
 
 
 class WalletEncryptionTest(BitcoinTestFramework):
@@ -33,6 +38,25 @@ class WalletEncryptionTest(BitcoinTestFramework):
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
         self.skip_if_no_py_sqlite3()
+
+    def test_encrypt_many_keys_in_one_descriptor(self):
+        self.log.info("Test that encrypting a wallet with many keys in one descriptor leaves no raw private key")
+        node = self.nodes[0]
+        wallet_name = "many_keys_in_one_descriptor"
+        node.createwallet(wallet_name, blank=True)
+        wallet = node.get_wallet_rpc(wallet_name)
+        # SQLite moves records between pages as they fill up. When it rebuilds a page in the process,
+        # it leaves the space the page no longer uses as it was, and secure_delete doesn't clear it:
+        # nothing is deleted at that point. With 34 keys in one descriptor, encrypting the wallet
+        # leaves one raw key there.
+        privkeys = [generate_keypair()[0].get_bytes() for _ in range(34)]
+        wifs = [bytes_to_wif(privkey) for privkey in privkeys]
+        desc = descsum_create(f"tr({wifs[0]},multi_a(1,{','.join(wifs[1:])}))")
+        assert_equal(wallet.importdescriptors([{"desc": desc, "timestamp": "now"}])[0]["success"], True)
+        wallet.encryptwallet("passphrase")
+        node.unloadwallet(wallet_name)
+        data = (node.wallets_path / wallet_name / "wallet.dat").read_bytes()
+        assert_equal(sum(data.count(privkey) for privkey in privkeys), 0)
 
     def run_test(self):
         passphrase = "WalletPassphrase"
@@ -214,6 +238,8 @@ class WalletEncryptionTest(BitcoinTestFramework):
             with open(dumpfile_path, "r") as f:
                 # Check there's nothing with an 'mkey' prefix
                 assert_equal(all([not line.startswith("046d6b6579") for line in f]), True)
+
+        self.test_encrypt_many_keys_in_one_descriptor()
 
 
 if __name__ == '__main__':
