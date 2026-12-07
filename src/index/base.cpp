@@ -153,7 +153,7 @@ struct BlockRange {
 };
 
 // Returns the next range of blocks to sync, or 'std::nullopt' if fully synced
-static std::optional<BlockRange> NextSyncBlock(const CBlockIndex* const pindex_prev, const CChain& chain) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+static std::optional<BlockRange> NextSyncRange(const CBlockIndex* const pindex_prev, const CChain& chain) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
     AssertLockHeld(cs_main);
     BlockRange range;
